@@ -6,7 +6,8 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from core.control_evidence import observation_document
+from core.control_evidence import evidence_time, latest_observation, observation_document
+from core.evidence_signing import canonical_json
 from core.exceptions import ValidationError
 
 
@@ -19,17 +20,13 @@ CONTROL_NAMES = (
 )
 
 
-def _date(value):
-    try:
-        stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        return stamp if stamp.tzinfo else None
-    except (ValueError, TypeError):
-        return None
-
-
-def _recent(value, days, now):
-    stamp = _date(value)
-    return stamp is not None and now - timedelta(days=days) <= stamp <= now + timedelta(minutes=5)
+def _dated_control(timestamp, days, satisfied, now, collected_at):
+    """An event cannot postdate the evidence that records it."""
+    stamp = evidence_time(timestamp)
+    cutoff = min(now, collected_at) if collected_at else now
+    if stamp is None or stamp > cutoff + timedelta(minutes=5) or type(satisfied) is not bool:
+        return 'unknown'
+    return _boolean(satisfied and stamp >= now - timedelta(days=days))
 
 
 def _boolean(value):
@@ -53,7 +50,7 @@ def _audit_flags(values, allowed):
     return normalized
 
 
-def evaluate_control(name, value, *, now):
+def evaluate_control(name, value, *, now, collected_at=None):
     """Evaluate observed runtime state; configuration alone cannot prove execution."""
     if name in ('lsa_protection', 'credential_guard', 'remote_credential_guard'):
         return _boolean(value.get('running')) if isinstance(value, dict) else 'unknown'
@@ -110,24 +107,42 @@ def evaluate_control(name, value, *, now):
             return 'insecure'
         return 'unknown'
     if name == 'recovery_backup':
-        stamp = _date(value.get('last_success'))
-        if (stamp is None or stamp > now + timedelta(minutes=5) or type(value.get('system_state')) is not bool
-                or type(value.get('max_age_days')) is not int or not 1 <= value['max_age_days'] <= 365):
+        days = value.get('max_age_days')
+        if type(days) is not int or not 1 <= days <= 365:
             return 'unknown'
-        return 'secure' if _recent(value['last_success'], value['max_age_days'], now) and value['system_state'] else 'insecure'
+        return _dated_control(value.get('last_success'), days, value.get('system_state'), now, collected_at)
     if name == 'recovery_dsrm_access':
         if type(value.get('access_reviewed')) is not bool or type(value.get('vaulted')) is not bool:
             return 'unknown'
         return 'secure' if value['access_reviewed'] and value['vaulted'] else 'insecure'
     if name == 'recovery_restore_test':
-        if value.get('isolated') is not True or value.get('successful') is not True:
-            return 'insecure' if value.get('successful') is False else 'unknown'
-        return 'secure' if _recent(value.get('tested_at'), 180, now) else 'unknown' if _date(value.get('tested_at')) is None else 'insecure'
-    if name == 'recovery_plan':
-        if not all(key in value for key in ('owner', 'domain', 'reviewed_at', 'procedures_verified')):
+        if value.get('isolated') is not True and value.get('successful') is not False:
             return 'unknown'
-        return 'secure' if value['owner'] and value['domain'] and value['procedures_verified'] is True and _recent(value['reviewed_at'], 180, now) else 'insecure'
+        return _dated_control(value.get('tested_at'), 180, value.get('successful'), now, collected_at)
+    if name == 'recovery_plan':
+        if not all(isinstance(value.get(key), str) and value[key].strip() for key in ('owner', 'domain')):
+            return 'unknown'
+        return _dated_control(value.get('reviewed_at'), 180, value.get('procedures_verified'), now, collected_at)
     return 'unknown'
+
+
+def _check_state(name, evidence, exclusion, domain, now):
+    if exclusion:
+        return ('conflicting' if evidence else 'not_applicable'), exclusion
+    available = [row for row in evidence if row['status'] == 'available']
+    if len({canonical_json(row.get('value')) for row in available}) > 1:
+        return 'conflicting', 'Sources disagree'
+    if not evidence or len(available) != len(evidence):
+        reason = next((row['reason'] for row in evidence if row.get('reason')), None)
+        return 'unknown', reason or 'Fresh runtime evidence unavailable'
+    value = available[0].get('value')
+    if name == 'recovery_plan' and isinstance(value, dict):
+        if str(value.get('domain') or '').casefold().strip('.') != domain.casefold().strip('.'):
+            return 'unknown', 'Evidence domain does not match the assessment'
+    # Identical values must be valid at every source's collection time.
+    earliest = min(evidence_time(row['collected_at']) for row in available)
+    state = evaluate_control(name, value, now=now, collected_at=earliest)
+    return state, 'Invalid or incomplete control evidence' if state == 'unknown' else None
 
 
 def analyze_security_controls(documents, domain, *, now=None, max_age_days=30, expected_targets=None):
@@ -165,20 +180,10 @@ def analyze_security_controls(documents, domain, *, now=None, max_age_days=30, e
     for target, names in sorted(inventory.items()):
         for name in sorted(names):
             evidence = grouped.get((target, name), [])
-            states = [evaluate_control(name, row.get('value'), now=now) for row in evidence if row['status'] == 'available']
-            if name == 'recovery_plan' and any(isinstance(row.get('value'), dict) and str(row['value'].get('domain') or '').casefold().strip('.') != domain.casefold().strip('.') for row in evidence):
-                states = ['unknown']
-            # Conflicting sources include unknown and opposite runtime observations.
-            from core.evidence_signing import canonical_json
-            conflict = len({canonical_json(row.get('value')) for row in evidence if row['status'] == 'available'}) > 1
-            state = 'conflicting' if conflict else 'unknown' if not states or len(states) != len(evidence) or 'unknown' in states else states[0]
-            exclusion = not_applicable.get((target, name))
-            if exclusion:
-                state = 'conflicting' if evidence else 'not_applicable'
+            state, reason = _check_state(name, evidence, not_applicable.get((target, name)), domain, now)
             checks.append({'target': target, 'control': name, 'status': state, 'source_count': len(evidence),
                            'sources': [row.get('source') for row in evidence],
-                           'reason': exclusion or next((row.get('reason') for row in evidence if row.get('reason')), None) or
-                           ('Fresh runtime evidence unavailable' if state == 'unknown' else 'Sources disagree' if conflict else None)})
+                           'collected_at': latest_observation(evidence), 'reason': reason})
             if state == 'insecure':
                 risks.append({'type': 'security_control_' + name, 'severity': 'High',
                               'title': name.replace('_', ' ').capitalize() + ' protection gap',
@@ -206,7 +211,7 @@ def _transitions(rows, now):
             continue
         if value.get('protocol') not in ('NTLM', 'RC4') or type(value.get('count')) is not int or value['count'] < 1:
             continue
-        expires = _date(value.get('expires_at'))
+        expires = evidence_time(value.get('expires_at'))
         dependencies.append({'target': row['target'], 'protocol': value['protocol'],
                              'client': value.get('client'), 'account': value.get('account'), 'service': value.get('service'),
                              'count': value['count'], 'owner': value.get('owner'), 'expires_at': value.get('expires_at'),

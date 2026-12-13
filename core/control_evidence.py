@@ -8,6 +8,22 @@ from core.exceptions import ValidationError
 from core.validators import validate_server_address
 
 
+def evidence_time(value):
+    """Normalize comparable timestamps without assuming the local timezone."""
+    try:
+        stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        return stamp.astimezone(timezone.utc) if stamp.tzinfo else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def latest_observation(rows):
+    """Return the latest usable observation time, independent of input order."""
+    stamps = (evidence_time(row.get('collected_at')) for row in rows if row.get('status') == 'available')
+    latest = max((stamp for stamp in stamps if stamp is not None), default=None)
+    return latest.isoformat() if latest else None
+
+
 def evidence_status(row, domain=None, *, now=None, max_age_days=30, targets=None):
     """Return a reason for unusable provenance, or None for usable evidence."""
     if not isinstance(row, dict):
@@ -27,13 +43,14 @@ def evidence_status(row, domain=None, *, now=None, max_age_days=30, targets=None
         return 'Evidence source is missing'
     if len(row['source']) > 4096:
         return 'Evidence source exceeds the size limit'
-    try:
-        stamp = datetime.fromisoformat(str(row.get('collected_at')).replace('Z', '+00:00'))
-        now = now or datetime.now(timezone.utc)
-        if stamp.tzinfo is None or not now - timedelta(days=max_age_days) <= stamp <= now + timedelta(minutes=5):
-            return 'Evidence is stale, future-dated or lacks a timezone'
-    except (ValueError, TypeError):
-        return 'Evidence collection time is invalid'
+    stamp = evidence_time(row.get('collected_at'))
+    now = now or datetime.now(timezone.utc)
+    if stamp is None:
+        return 'Evidence requires a valid timestamp with timezone'
+    if stamp > now + timedelta(minutes=5):
+        return 'Evidence is future-dated'
+    if stamp < now - timedelta(days=max_age_days):
+        return 'Evidence is stale'
     if row.get('status') not in (None, 'available', 'observed'):
         return 'Evidence was not successfully collected'
     return None

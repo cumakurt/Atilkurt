@@ -20,6 +20,99 @@ document.addEventListener('DOMContentLoaded', function () {
         document.body.appendChild(anchor); anchor.click(); anchor.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     }
+    function setupCoverage() {
+        const rows = config.coverage;
+        const search = el('coverage-search');
+        const filters = el('coverage-filters').querySelectorAll('button');
+        const pageSize = 50;
+        let state = 'all_checks';
+        let matches = rows;
+        let start = 0;
+
+        function reason(row) {
+            return Object.prototype.hasOwnProperty.call(config.controlReasons, row.reason)
+                ? config.controlReasons[row.reason] : row.reason;
+        }
+        function normalize(value) {
+            return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+        }
+        const searchable = rows.map(row => normalize(
+            [row.target, row.control, row.policy, row.status, labels[row.status], reason(row)].join(' ')
+        ));
+        const headers = Array.from(el('coverage-table').tHead.rows[0].cells, cell => cell.textContent);
+        const otherRows = el('scan-coverage').querySelectorAll('table:not(#coverage-table) tbody tr');
+        function renderPage(printing = false) {
+            const first = printing ? 0 : start;
+            const end = printing ? matches.length : Math.min(start + pageSize, matches.length);
+            const body = el('coverage-rows');
+            body.replaceChildren();
+            matches.slice(first, end).forEach(row => {
+                const tr = body.insertRow();
+                tr.insertCell().textContent = row.target || '—';
+                const control = tr.insertCell();
+                control.textContent = row.control || '—';
+                if (row.policy) {
+                    const policy = document.createElement('small');
+                    policy.textContent = row.policy;
+                    control.appendChild(policy);
+                }
+                const status = document.createElement('strong');
+                status.dataset.state = row.status;
+                status.textContent = labels[row.status];
+                tr.insertCell().appendChild(status);
+                tr.insertCell().textContent = row.source_count ?? '—';
+                tr.insertCell().textContent = row.collected_at ? row.collected_at.replace('T', ' ').replace(/(\.\d+)?(Z|\+00:00)$/, '') : '—';
+                tr.insertCell().textContent = reason(row) || '—';
+                Array.from(tr.cells).forEach((cell, i) => { cell.dataset.label = headers[i]; });
+            });
+            el('coverage-count').textContent = matches.length
+                ? labels.coverage_matches + ' ' + (first + 1) + '–' + end + ' / ' + matches.length
+                : (rows.length ? labels.coverage_no_match : labels.coverage_empty);
+            el('coverage-previous').disabled = start === 0;
+            el('coverage-next').disabled = end === matches.length;
+            el('coverage-export').disabled = !matches.length;
+            el('coverage-table').hidden = !matches.length;
+        }
+        function filterRows() {
+            const terms = normalize(search.value.trim()).split(/\s+/);
+            matches = rows.filter((row, index) =>
+                (state === 'all_checks' || row.status === state) && terms.every(term => searchable[index].includes(term))
+            );
+            otherRows.forEach(row => {
+                const text = normalize(row.textContent);
+                row.hidden = !terms.every(term => text.includes(term));
+            });
+            filters.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.state === state)));
+            start = 0;
+            renderPage();
+        }
+        filters.forEach(button => button.addEventListener('click', () => {
+            state = button.dataset.state;
+            filterRows();
+        }));
+        search.addEventListener('input', filterRows);
+        window.addEventListener('beforeprint', () => renderPage(true));
+        window.addEventListener('afterprint', () => renderPage());
+        el('view-coverage')?.addEventListener('click', () => {
+            window.navigateToTab('scan-coverage');
+            search.focus({preventScroll: true});
+        });
+        el('coverage-previous').addEventListener('click', () => { start -= pageSize; renderPage(); });
+        el('coverage-next').addEventListener('click', () => { start += pageSize; renderPage(); });
+        el('coverage-reset').addEventListener('click', () => {
+            search.value = '';
+            state = 'all_checks';
+            filterRows();
+            search.focus();
+        });
+        el('coverage-export').addEventListener('click', () => {
+            download('atilkurt-coverage.json', JSON.stringify({
+                schema_version: 1, domain: center.domain, target_controls: matches
+            }, null, 2));
+        });
+        filterRows();
+    }
+    setupCoverage();
     function exportReview() { download('atilkurt-review.json', JSON.stringify(draft, null, 2)); }
     function isoInput(date) { return date.toISOString().slice(0, 16); }
     function inputDate(id) { return new Date(el(id).value + ':00Z'); }
@@ -120,7 +213,7 @@ document.addEventListener('DOMContentLoaded', function () {
             var paragraph = document.createElement('p');
             var status = new Date(record.expires_at) <= new Date() ? 'expired' : 'active';
             if (finding && record.evidence_fingerprint !== finding.evidence_fingerprint) status = 'configuration_changed';
-            if (record.rule_version !== center.rule_version) status = 'rule_changed';
+            if (record.rule_version !== (finding ? finding.rule_version : center.rule_version)) status = 'rule_changed';
             paragraph.textContent = (finding ? finding.affected_object : record.finding_id) + ' — ' +
                 (labels[status] || status) + ' — ' + (record.owner || '') + ' — ' + (record.expires_at || '') + ' — ' + (record.reason || '');
             container.appendChild(paragraph);

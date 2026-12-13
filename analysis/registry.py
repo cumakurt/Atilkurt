@@ -82,6 +82,7 @@ CONSOLIDATION_RISK_KEYS: tuple[str, ...] = (
     "snapshot_delta_risks",
     "protocol_verification_risks",
     "shared_file_risks",
+    "organization_risks",
 )
 
 # Mapping: export_data key -> analysis key (for JSON export).
@@ -89,6 +90,8 @@ CONSOLIDATION_RISK_KEYS: tuple[str, ...] = (
 EXPORT_KEY_TO_ANALYSIS_KEY: dict[str, str] = {
     "protocol_verification_risks": "protocol_verification_risks",
     "shared_file_risks": "shared_file_risks",
+    "organization_risks": "organization_risks",
+    "governance": "governance",
     "user_risks": "user_risks",
     "computer_risks": "computer_risks",
     "group_risks": "group_risks",
@@ -280,7 +283,7 @@ def build_export_analysis_slice(analysis: dict[str, Any]) -> dict[str, Any]:
         "legacy_os_data", "acl_security_data", "tier_data", "domain_admin_takeover",
         "gmsa_reader_graph", "adcs_control_plane_graph", "trust_security_v2_graph",
         "ad_dns_security_graph", "hybrid_identity_v2_graph", "attack_graph_v2",
-        "event_correlation", "posture_evidence", "snapshot_delta",
+        "event_correlation", "posture_evidence", "snapshot_delta", "governance",
     }
     for export_key, analysis_key in EXPORT_KEY_TO_ANALYSIS_KEY.items():
         default: Any = None if export_key in dict_only_keys else []

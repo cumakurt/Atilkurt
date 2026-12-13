@@ -16,6 +16,7 @@ AtilKurt is a read-only Active Directory security assessment tool. It collects d
 - [Complete Analysis Catalog](#complete-analysis-catalog)
 - [Risk Scoring and Prioritization](#risk-scoring-and-prioritization)
 - [Finding Validation, Coverage, Exceptions, and Simulation](#finding-validation-coverage-exceptions-and-simulation)
+- [Directory Governance and Audit Reports](#directory-governance-and-audit-reports)
 - [Accuracy, Verification, and Operations](#accuracy-verification-and-operations)
 - [Compliance Coverage](#compliance-coverage)
 - [Requirements](#requirements)
@@ -150,6 +151,8 @@ python3 scripts/generate_demo_screenshots.py
 
 ### Reporting
 
+- [Directory governance](docs/DIRECTORY_GOVERNANCE.md) with finding verification cards, local Turkish and English queries, OU and department visualizations, presentation mode, data quality, HR lifecycle and policy consistency checks
+- Review trends, organization JSON rules, optional installed reporting plugins, domain comparisons, private evidence ZIP and a separate aggregate HTML summary
 - Single-file HTML report with embedded assets
 - English reporting by default and complete Turkish report localization with `--lan tr`
 - Domain Admin takeover map: bind-account routes, named non-admin footholds with reasons and evidence, object-level options, PoC roadmaps, and the unobserved technique catalog
@@ -325,10 +328,10 @@ The interpretation follows Microsoft's [access-check rules](https://learn.micros
 
 ## Finding Validation, Coverage, Exceptions, and Simulation
 
-The offline HTML report includes four workspaces in English and Turkish:
+The following review tools are available offline in English and Turkish.
 
 - **Finding Validation** lists prerequisites, applied decisions, and endpoint observations. Review a finding, document the source and collection time, and export `atilkurt-review.json`. Decisions in the browser are drafts until imported into a new report. Download the local PowerShell collector here or generate it with `--validation-script Collect-AtilKurtEvidence.ps1`.
-- **Scan Coverage** separates completed, skipped, and unrecorded analyzers from controls with imported policy evidence. An empty analyzer result is not evidence that a skipped check passed. The dashboard shows execution coverage next to its score explanation.
+- **Scan Coverage** separates completed, skipped, and unrecorded analyzers from controls with imported policy evidence. An empty analyzer result is not evidence that a skipped check passed. The dashboard shows how many distinct targets have missing or conflicting evidence. Open **View target checks** to filter by status or search by host, control, policy and reason. The table shows 50 checks per page. **Export matches as JSON** saves all matching rows across pages to `atilkurt-coverage.json`. The download includes the domain, target names, check metadata and reasons. It omits raw observations and source lists.
 - **Risk Exceptions** records an exact finding, owner, reason, and UTC expiry. Exceptions are bound to the observed configuration and rule version. Expired or changed records stop excluding risk from scores and remediation priorities. Accepted risks remain visible in takeover paths and risk-based compliance evidence.
 - **Remediation Simulation** removes selected control relationships in memory and recomputes Tier-0 reachability, including alternative routes and parallel permission grants. It reports exposed sources and reachable source/target pairs before and after the proposed removals. Export a scenario for repeatable CLI evaluation with `--remediation-scenario`.
 
@@ -359,6 +362,36 @@ Atilkurt -d example.com --offline-snapshot scan.json \
 Review documents use `schema_version: 1`, `domain`, `reviews`, `exceptions`, and `observations`. A decision must include the finding ID, evidence fingerprint, rule version, reviewer, reason, review/expiry timestamps, and prerequisite checks. Each check has a name, `pass`/`fail`/`unknown` result, target, source, and collection timestamp. Confirmation requires all prerequisites to pass; a false-positive decision requires at least one failed prerequisite. Reviewer decisions are explicit assessment attestations, not independently signed machine proofs. Review evidence defaults to a maximum age of 30 days (`--evidence-max-age-days`, up to 365). Unknown, stale, conflicting, cross-domain, or changed evidence cannot silently promote a candidate finding.
 
 Decisions persist in JSON exports and checkpoints; offline rebuilding and checkpoint resumption re-evaluate expiry. Offline reports reuse directory evidence and regenerate risk-based compliance; they do not constitute a fresh LDAP scan or fresh endpoint validation. Old exports without domain metadata are unsuitable for offline rebuilding. Simulation is limited to the collected graph and six hops, and does not model operational dependencies or predict a production risk score. It never executes a remediation. Search filters the relationship list while preserving selections; at most 300 matching rows are displayed at once. Graphs that exceed simulation size or traversal limits still produce an assessment, with simulation exposure explicitly marked unknown.
+
+## Directory Governance and Audit Reports
+
+Open **Directory governance** (**Dizin denetimi** in Turkish) in the HTML report. To try the workspace without connecting to LDAP, use a previous AtilKurt JSON export and its matching domain.
+
+```bash
+python3 AtilKurt.py -d example.com --offline-snapshot inventory.json --lan tr \
+  --history-db reviews.sqlite3 --output internal.html \
+  --evidence-pack evidence.zip --anonymous-report summary.html
+```
+
+| File | Contents and intended use |
+| --- | --- |
+| `internal.html` | Full interactive report for authorized reviewers. Includes identities and evidence. |
+| `reviews.sqlite3` | Local history for tracking finding changes and review outcomes across runs. Reuse the same file. |
+| `evidence.zip` | Private, unencrypted archive with coverage, finding references, ISO 27001 mappings, KVKK review material, internal summaries and a SHA-256 manifest. Use `--signing-key` to sign the manifest. An auditor determines compliance. |
+| `summary.html` | Standalone counts with fixed labels. Review small populations for possible identification before sharing. |
+
+### Reviewing the results
+
+- **Organization** shows the OU tree and department distribution. The heatmap measures scored findings per object, the treemap shows totals by unit, and the Sankey diagram links finding categories to affected systems. Use **Present** and the arrow keys to navigate the charts.
+- **Finding evidence** shows the rule version, source fields, evidence age, conflicting information and outstanding checks. Use **Start review** to open the matching form. Import the exported decisions with `--review-file`. The report recommends reviewing a rule version when at least half of three or more distinct reviewed findings are false positives. This recommendation leaves scores unchanged.
+- **LDAP and AD evidence** separates missing and stale evidence within unknown checks. Open **Target details** for the reason behind each result. Directory inventory alone cannot establish patch status or confirm a CVE. The report links to Microsoft's update guide for manual review.
+- **Offline report assistant** filters local data using English and Turkish query patterns. Try “How many critical findings?” or “LDAP kanıtları”. Queries stay in the browser.
+
+### Adding context
+
+Use `--hr-file` to compare account state, department and title with dated employee records. GPO comparisons use the available policy context and target-bound RSoP evidence. Repeat `--compare-domain` for additional domain exports and check collection dates and scope before comparing scores.
+
+Organization rules use versioned JSON. Matches enter the validation queue. Installed Python plugins run with the application's permissions, so select only trusted packages. The [Turkish guide](docs/DIRECTORY_GOVERNANCE.md) includes example rules, HR records, plugin registration and sharing guidance.
 
 ## Accuracy, Verification, and Operations
 
@@ -425,6 +458,8 @@ Atilkurt -d example.com -u auditor --ssl \
 ```
 
 Repeat `--retest-finding FINDING_ID` to select exact findings; omit it to retest all snapshot findings. Results are `resolved`, `still_present`, or `insufficient_evidence`. Absence can close an LDAP-backed finding only after fresh collection within 24 hours, all registered analysis steps completing, successful recorded queries, matching domain/rule version, and relevant attribute visibility. Pending candidates and conditions originally requiring runtime or ownership validation need independent retesting even if LDAP no longer reports them. Fast profiles, skipped checks, offline rebuilds, stale data, and failed reads cannot establish closure. A baseline drift comparison is separate from verified remediation closure.
+
+For endpoint and policy findings, the retest also requires a newer secure observation for each affected target and control, including the specific policy where applicable. Missing, conflicting, excluded or undated checks leave the result at `insufficient_evidence`. LDAP absence alone cannot close event or snapshot findings. The **Remediation Operations** tab shows the reason for each retest decision.
 
 Protocol and SYSVOL findings require independent retesting. A fresh directory scan alone cannot close a prior SMB/signing/EPA or shared-file exposure finding when the corresponding check was not repeated.
 
@@ -980,6 +1015,14 @@ Every scan prints a short console summary: open path count, DA-equivalent count,
 - `--remediation-scenario`: JSON scenario of removed graph edges to simulate
 - `--offline-snapshot`: Rebuild reports from a JSON export without LDAP or credentials
 
+### Directory governance
+
+See the [offline example](#directory-governance-and-audit-reports) and the [Turkish guide with sample inputs](docs/DIRECTORY_GOVERNANCE.md).
+
+- `--rule-file FILE` and `--hr-file FILE` load versioned JSON rules and domain-specific HR records.
+- Repeat `--compare-domain FILE` for each additional assessment export and `--audit-plugin NAME` for each trusted installed extension.
+- `--evidence-pack FILE.zip` writes a private evidence archive. `--anonymous-report FILE.html` writes a separate count-only summary. Keep the full report, database, JSON and archive private.
+
 ### Accuracy and Operations
 
 - `--verify-effective-access`, `--token-limit`, `--token-delay`: Collect bounded principal token evidence
@@ -1051,7 +1094,7 @@ The HTML report includes:
 - An executive dashboard with the domain score, critical/high counts, privileged-account and delegation KPIs, risk distribution, category breakdown, top risky objects, action priorities, password statistics, account activity, administrative-group membership, and account status. When `--history-db` is used, score and critical/high KPIs show improving / worsening / stable against the previous fresh scan.
 - Dedicated views for all risks, critical and high risks, privileged accounts (including a dedicated list of disabled Domain Admin and Enterprise Admin accounts), delegation, password issues, users, computers, groups, Kerberos findings, attack paths, service accounts, GPO abuse, DCSync, password policy, trusts, AD CS, GPP, LAPS, vulnerability indicators, legacy operating systems, and ACL security
 - A Domain Admin takeover map: bind-account reachability, named non-admin footholds with reasons and evidence, open/pending/unobserved catalog techniques, object-level options, PoC roadmaps, and command templates. See [Domain Admin Takeover Map](#domain-admin-takeover-map).
-- Assessment workspaces for finding validation, scan coverage, risk exceptions, remediation simulation, accuracy and evidence, remediation operations, and the Pentest Workspace
+- Assessment workspaces for directory governance, finding validation, scan coverage, risk exceptions, remediation simulation, accuracy and evidence, remediation operations, and the Pentest Workspace
 - Advanced-analysis sections for account-level Kerberos encryption and delegation protection, weak fine-grained password policy overrides, KRBTGT health, gMSA, machine quota, lateral movement, coercion, and extended AD CS findings
 - Finding cards with severity, affected object, technical description, business impact, attack scenario, mitigation guidance, MITRE ATT&CK references, exploitability context, a confidence badge, and an expandable evidence chain
 - Search, sorting, pagination, object-detail dialogs, and client-side CSV export for the relevant directory and risk tables

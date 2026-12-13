@@ -130,7 +130,8 @@ def bind_finding(risk: dict[str, Any], domain: str, objects: dict[str, list[dict
         "condition": condition,
     }
     risk["finding_id"] = _hash(identity)[:24]
-    risk["rule_version"] = RULE_VERSION
+    custom = str(risk.get("type")).startswith("org_rule_")
+    risk["rule_version"] = str(evidence_dict.get("version") or RULE_VERSION) if custom else RULE_VERSION
     labels = {str(identity["affected_object"]), str(identity["target"])}
     context = []
     for name in labels:
@@ -145,6 +146,8 @@ def bind_finding(risk: dict[str, Any], domain: str, objects: dict[str, list[dict
         "cve": risk.get("cve"),
         "condition_details": original["title"],
     }
+    if custom:
+        configuration["engine_version"] = RULE_VERSION
     risk["evidence_fingerprint"] = _hash(configuration)
 
 
@@ -189,7 +192,7 @@ def _record_problem(
 ) -> str | None:
     if record.get("evidence_fingerprint") != risk["evidence_fingerprint"]:
         return "configuration_changed"
-    if record.get("rule_version") != RULE_VERSION:
+    if record.get("rule_version") != risk["rule_version"]:
         return "rule_changed"
     if (
         not str(record.get("reason") or "").strip()

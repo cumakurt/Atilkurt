@@ -128,6 +128,11 @@ the supplier's claims.
 - `recovery_plan`: `owner`, assessment `domain`, `reviewed_at`,
   `procedures_verified`; review must be no older than 180 days.
 
+Backup, restore and plan timestamps require a timezone. A missing or invalid
+timestamp, or an event more than five minutes after the observation or the
+assessment, leaves the control unknown. A valid event outside its allowed age
+window is reported as insecure.
+
 Recovery evidence is domain-scoped. Assess every forest domain and preserve the
 separate results; a healthy backup job or one domain's recovery evidence does
 not prove that the entire forest can be restored. The evidence importer does

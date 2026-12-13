@@ -259,6 +259,7 @@ def build_saas_report(
         /* Main */
         .app-main {{
             flex: 1; min-width: 0;
+            scroll-margin-top: var(--header-height);
             padding: 24px; padding-left: 24px;
         }}
         @media (min-width: 992px) {{
@@ -729,6 +730,7 @@ def build_saas_report(
                 b.setAttribute('aria-selected', 'false');
             }});
             pane.classList.add('show', 'active');
+            document.querySelector('.section-search-wrap').hidden = ['governance', 'scan-coverage'].includes(paneId);
             var sidebarBtn = document.querySelector('#sidebar [data-tab-target="#' + paneId + '"]');
             if (sidebarBtn) {{
                 sidebarBtn.classList.add('active');
@@ -809,7 +811,7 @@ def build_saas_report(
         document.getElementById('section-search')?.addEventListener('input', debounce(function() {{
             var q = this.value.toLowerCase();
             var pane = document.querySelector('.tab-pane.show.active');
-            if (!pane) return;
+            if (!pane || ['governance', 'scan-coverage'].includes(pane.id)) return;
             pane.querySelectorAll('.risk-card, .card, tbody tr').forEach(function(el) {{
                 el.style.display = (el.textContent.toLowerCase().indexOf(q) !== -1 || !q) ? '' : 'none';
             }});
@@ -1008,6 +1010,7 @@ def _build_nav_items(stats):
     """Build sidebar navigation items - maps to Bootstrap tab triggers."""
     nav_config = [
         ('dashboard-tab', 'dashboard', 'Dashboard', 'layout-dashboard', None, None),
+        ('governance-tab', 'governance', 'Directory governance', 'network', None, None),
         ('finding-validation-tab', 'finding-validation', 'Finding Validation', 'badge-check', None, None),
         ('scan-coverage-tab', 'scan-coverage', 'Scan Coverage', 'scan-line', None, None),
         ('risk-exceptions-tab', 'risk-exceptions', 'Risk Exceptions', 'clipboard-check', None, None),

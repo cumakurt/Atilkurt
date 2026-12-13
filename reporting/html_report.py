@@ -6,6 +6,7 @@ This module is the main entry point. All section-specific HTML generation
 is delegated to mixin classes in the report_sections/ package.
 """
 
+from html import escape
 import logging
 import base64
 import mimetypes
@@ -278,9 +279,18 @@ class HTMLReportGenerator(
         else:
             coverage_label = f'{execution}%' if execution is not None else labels['execution_unknown']
         incomplete_note = f" {labels['collection_incomplete']}" if collection_incomplete else ''
+        checks_link = ""
+        if scan_coverage.get("target_controls"):
+            checks_link = (
+                f'<div class="mt-2">{labels["target_gaps"]} '
+                f'<strong>{escape(str(coverage_summary.get("targets_with_gaps", "—")))} / '
+                f'{escape(str(coverage_summary.get("target_count", "—")))}</strong> '
+                f'<button type="button" class="btn btn-sm btn-outline-secondary" id="view-coverage">'
+                f'{labels["view_coverage"]}</button></div>'
+            )
         ciso_dashboard_html = (
-            f'<div class="alert alert-secondary"><strong>{labels["coverage"]}: {coverage_label}</strong>'
-            f'<p class="mb-0">{labels["score_scope"]}{incomplete_note}</p></div>' + ciso_dashboard_html
+            f'<div class="alert alert-secondary"><strong>{labels["coverage"]}: {escape(coverage_label)}</strong>'
+            f'<p class="mb-0">{labels["score_scope"]}{incomplete_note}</p>{checks_link}</div>' + ciso_dashboard_html
         )
         accepted_count = (review_center.get('summary') or {}).get('active_exceptions', 0)
         if accepted_count:
@@ -296,6 +306,8 @@ class HTMLReportGenerator(
             domain, dc_ip, kerberoasting_targets, asrep_targets,
             domain_admin_takeover=domain_admin_takeover,
         )
+        from reporting.report_sections.governance_section import governance_section
+        risk_sections += governance_section(product_workspace, self.language)
         risk_sections += self._generate_assessment_sections(review_center, scan_coverage, remediation_simulation)
         risk_sections += self._generate_product_sections(product_workspace, review_center)
         risk_sections += self._generate_engagement_sections(product_workspace)

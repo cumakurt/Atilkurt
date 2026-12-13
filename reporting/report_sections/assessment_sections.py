@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
+from analysis.scan_coverage import control_state, summarize_target_controls
 from core.validation_collector import build_validation_script
 from reporting.html_safety import json_for_html_script
 
@@ -12,6 +13,25 @@ LABELS = {
     "en": {
         "review": "Finding Validation",
         "coverage": "Scan Coverage",
+        "target_checks": "Checks by target",
+        "target_gaps": "Targets with missing or conflicting evidence",
+        "all_checks": "All checks",
+        "insecure": "Insecure",
+        "secure": "Secure",
+        "conflicting": "Conflicting",
+        "not_applicable": "Not applicable",
+        "coverage_search": "Search targets, controls, policies or reasons",
+        "coverage_export": "Export matches as JSON",
+        "coverage_reset": "Clear filters",
+        "coverage_matches": "Matching checks",
+        "coverage_empty": "No target checks are available for this assessment.",
+        "coverage_no_match": "No checks match these filters.",
+        "previous_page": "Previous page",
+        "next_page": "Next page",
+        "records": "Records",
+        "latest_time": "Latest valid observation (UTC)",
+        "policy": "Policy",
+        "view_coverage": "View target checks",
         "exceptions": "Risk Exceptions",
         "simulation": "Remediation Simulation",
         "finding": "Finding",
@@ -56,7 +76,7 @@ LABELS = {
         "execution": "Analysis execution",
         "control_evidence": "Controls with imported policy evidence",
         "pending": "Findings awaiting validation",
-        "score_scope": "The score covers supported findings; execution coverage does not prove every host or control is secure.",
+        "score_scope": "The score reflects findings supported by evidence. Check the target results for missing or conflicting evidence.",
         "collection_incomplete": "Directory collection or analysis did not finish. The score describes only retrieved evidence.",
         "step": "Analysis",
         "control": "Control",
@@ -96,6 +116,25 @@ LABELS = {
     "tr": {
         "review": "Bulgu Doğrulama",
         "coverage": "Tarama Kapsamı",
+        "target_checks": "Hedef bazında kontroller",
+        "target_gaps": "Eksik veya çelişkili kanıtı olan hedefler",
+        "all_checks": "Tüm kontroller",
+        "insecure": "Güvensiz",
+        "secure": "Güvenli",
+        "conflicting": "Çelişkili",
+        "not_applicable": "Uygulanamaz",
+        "coverage_search": "Hedef, kontrol, politika veya gerekçe ara",
+        "coverage_export": "Eşleşenleri JSON olarak indir",
+        "coverage_reset": "Filtreleri temizle",
+        "coverage_matches": "Eşleşen kontroller",
+        "coverage_empty": "Bu değerlendirmede hedef bazında kontrol kaydı yok.",
+        "coverage_no_match": "Bu filtrelere uyan kontrol yok.",
+        "previous_page": "Önceki sayfa",
+        "next_page": "Sonraki sayfa",
+        "records": "Kayıt sayısı",
+        "latest_time": "Son geçerli gözlem (UTC)",
+        "policy": "Politika",
+        "view_coverage": "Hedef kontrollerini görüntüle",
         "exceptions": "Risk İstisnaları",
         "simulation": "Düzeltme Simülasyonu",
         "finding": "Bulgu",
@@ -140,7 +179,7 @@ LABELS = {
         "execution": "Analizlerin çalıştırılma oranı",
         "control_evidence": "Politika kanıtı içe aktarılan kontroller",
         "pending": "Doğrulama bekleyen bulgular",
-        "score_scope": "Puan, kanıtla desteklenen bulguları kapsar; çalışma kapsamı her bilgisayarın veya kontrolün güvenli olduğunu kanıtlamaz.",
+        "score_scope": "Puan, kanıtla desteklenen bulguları yansıtır. Eksik veya çelişkili kanıtları hedef bazında inceleyebilirsiniz.",
         "collection_incomplete": "Dizin toplama veya analiz tamamlanmadı. Puan yalnızca alınan kanıtı anlatır.",
         "step": "Analiz",
         "control": "Kontrol",
@@ -242,12 +281,43 @@ CHECK_LABELS = {
 }
 
 
+CONTROL_REASONS_TR = {
+    "No fresh policy evidence for this assessed domain controller": "Bu etki alanı denetleyicisi için güncel politika kanıtı yok.",
+    "Fresh runtime evidence unavailable": "Güncel çalışma zamanı kanıtı yok.",
+    "Invalid or unsupported policy value": "Politika değeri geçersiz veya desteklenmiyor.",
+    "Invalid or incomplete control evidence": "Kontrol kanıtı geçersiz veya eksik.",
+    "Conflicting server versions": "Sunucu sürümü bilgileri çelişiyor.",
+    "Policy does not apply to this server version": "Politika bu sunucu sürümü için geçerli değil.",
+    "Server version not verified": "Sunucu sürümü doğrulanamadı.",
+    "Conflicting values": "Değerler çelişiyor.",
+    "Sources disagree": "Kaynaklar birbiriyle çelişiyor.",
+    "Evidence was not successfully collected": "Kanıt toplanamadı.",
+    "Evidence requires a valid timestamp with timezone": "Kanıtın saat dilimi içeren geçerli bir tarihi yok.",
+    "Evidence is future-dated": "Kanıt gelecekte tarihli.",
+    "Evidence is stale": "Kanıtın geçerlilik süresi dolmuş.",
+    "Evidence is stale, future-dated or lacks a timezone": "Kanıt eski, gelecekte tarihli veya saat dilimi eksik.",
+    "Evidence domain does not match the assessment": "Kanıtın etki alanı değerlendirmeyle eşleşmiyor.",
+    "Evidence target is missing or invalid": "Kanıtın hedefi eksik veya geçersiz.",
+    "Evidence target is outside the assessed inventory": "Kanıtın hedefi envanter dışında.",
+    "Evidence source is missing": "Kanıt kaynağı eksik.",
+    "Evidence source exceeds the size limit": "Kanıt kaynağı boyut sınırını aşıyor.",
+    "Raw export lacks target, domain and collection time": "Ham kayıtta hedef, etki alanı ve toplama zamanı eksik.",
+    "Server signing enforcement policy overrides the legacy setting": "Sunucunun imzalama zorunluluğu eski ayarı geçersiz kılıyor.",
+}
+
+
+def _coverage_rows(checks):
+    """Limit the browser table and its download to the displayed evidence metadata."""
+    fields = ("target", "control", "policy", "reason", "source_count", "collected_at")
+    return [{**{key: row.get(key) for key in fields}, "status": control_state(row)} for row in checks]
+
+
 class AssessmentSectionsMixin:
     def _generate_assessment_sections(self, center, coverage, simulation):
         labels = {**LABELS[self.language], **CHECK_LABELS[self.language]}
 
         def esc(value):
-            return html.escape(str(value or ""))
+            return html.escape(str(value if value is not None else ""))
 
         def text(key):
             return esc(labels.get(key, key))
@@ -271,13 +341,16 @@ class AssessmentSectionsMixin:
             for f in findings
         )
         controls = "".join(
-            f"<tr><td><code>{esc(row['control'])}</code></td><td>{text(row['status'])}</td><td>{row['source_count']}</td></tr>"
+            f"<tr><td><code>{esc(row['control'])}</code></td><td>{text(row['status'])}</td><td>{esc(row['source_count'])}</td></tr>"
             for row in coverage.get("controls", [])
         )
-        target_controls = "".join(
-            f"<tr><td>{esc(row.get('target'))}</td><td><code>{esc(row.get('control'))}</code></td>"
-            f"<td>{esc(row.get('status'))}</td><td>{esc(row.get('reason'))}</td></tr>"
-            for row in coverage.get('target_controls', [])
+        checks = _coverage_rows(coverage.get("target_controls") or [])
+        totals = summarize_target_controls(checks)
+        states = {"all_checks": len(checks), **totals["target_control_states"]}
+        filters = "".join(
+            f'<button type="button" class="toolbar-btn" data-state="{state}" '
+            f'aria-pressed="{str(state == "all_checks").lower()}">{text(state)} <strong>{count}</strong></button>'
+            for state, count in states.items()
         )
         steps = "".join(
             f"<tr><td>{step_description(row)}<br><code>{esc(row['key'])}</code></td><td>{text(row['status'] if row['status'] != 'unknown' else 'execution_unknown')}</td><td>{text(row['reason'])}</td></tr>"
@@ -294,6 +367,8 @@ class AssessmentSectionsMixin:
         )
         configuration = {
             "center": center,
+            "coverage": checks,
+            "controlReasons": CONTROL_REASONS_TR if self.language == "tr" else {},
             "simulation": simulation,
             "labels": labels,
             "collector": build_validation_script(center),
@@ -314,6 +389,41 @@ class AssessmentSectionsMixin:
         .simulation-list label {{display:flex;gap:10px;margin:8px 0;align-items:baseline}}
         .simulation-list input {{width:auto}}
         #assessment-message {{min-height:24px}}
+        #scan-coverage .assessment-metrics > div {{flex:1 1 180px}}
+        #scan-coverage .toolbar-btn {{color:var(--text-primary);justify-content:center}}
+        #scan-coverage .toolbar-btn:disabled {{opacity:.5;cursor:default}}
+        #coverage-filters [aria-pressed="true"] {{background:var(--accent-light);border-color:var(--accent)}}
+        #scan-coverage [data-state="insecure"] {{color:#ff8585}}
+        #scan-coverage [data-state="conflicting"] {{color:#ffc465}}
+        #scan-coverage [data-state="secure"] {{color:#59d897}}
+        #coverage-tools {{display:flex;align-items:end;flex-wrap:wrap;gap:12px}}
+        #coverage-tools label {{flex:1 1 280px;min-width:0}}
+        #coverage-table td {{vertical-align:middle;overflow-wrap:anywhere;min-width:7rem}}
+        #coverage-table small {{display:block;color:var(--text-secondary)}}
+        #coverage-table td:first-child {{min-width:10rem}}
+        #coverage-table td:nth-child(2) {{min-width:13rem}}
+        #coverage-table td:last-child {{min-width:12rem}}
+        @media screen and (max-width: 767px) {{
+            #scan-coverage .assessment-metrics {{display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:.86rem}}
+            #coverage-filters {{display:grid;grid-template-columns:1fr 1fr;gap:6px}}
+            #scan-coverage .toolbar-btn {{padding:8px;font-size:.81rem}}
+            #coverage-tools {{gap:6px}}
+            #coverage-tools label {{flex-basis:100%}}
+            #coverage-table thead {{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}}
+            #coverage-table tbody, #coverage-table tr {{display:block}}
+            #coverage-table tr {{padding:8px;border-bottom:2px solid var(--border-color)}}
+            #coverage-table tr td {{display:grid;grid-template-columns:38% 1fr;gap:0 8px;font-size:.85rem;border:none;padding:4px}}
+            #coverage-table td::before {{content:attr(data-label);color:var(--text-secondary)}}
+            #coverage-table small {{grid-column:2}}
+        }}
+        @media print {{
+            #coverage-tools, #coverage-filters {{display:none}}
+            #coverage-table tr td {{min-width:0;font-size:8pt}}
+            #coverage-table tr {{break-inside:avoid}}
+            #coverage-table [data-state] {{color:inherit}}
+        }}
+        #coverage-count {{align-self:center;margin-right:auto}}
+        #coverage-filters strong {{font-variant-numeric:tabular-nums}}
         </style>
         <section class="tab-pane fade" id="finding-validation" role="tabpanel" aria-labelledby="finding-validation-tab">
           <h3>{text("review")}</h3><p>{text("draft_note")}</p>
@@ -339,10 +449,27 @@ class AssessmentSectionsMixin:
         </section>
         <section class="tab-pane fade" id="scan-coverage" role="tabpanel" aria-labelledby="scan-coverage-tab">
           <h3>{text("coverage")}</h3><p>{text("score_scope")}</p>
-          <div class="table-responsive"><table class="table"><thead><tr><th>{text("target")}</th><th>{text("record")}</th><th>{text("status")}</th><th>{text("value")}</th></tr></thead><tbody>{target_controls}</tbody></table></div>
-          <div class="assessment-metrics"><div>{text("execution")}<strong>{esc(execution_label)}</strong>{summary.get("completed_steps", 0)} / {summary.get("total_steps", 0)}</div>
-          <div>{text("control_evidence")}<strong>{summary.get("posture_controls_with_evidence", 0)} / {summary.get("total_posture_controls", 0)}</strong></div>
-          <div>{text("pending")}<strong>{summary.get("validation_required", 0)}</strong></div></div>
+          <div class="assessment-metrics"><div>{text("execution")}<strong>{esc(execution_label)}</strong>{esc(summary.get("completed_steps", 0))} / {esc(summary.get("total_steps", 0))}</div>
+          <div>{text("control_evidence")}<strong>{esc(summary.get("posture_controls_with_evidence", 0))} / {esc(summary.get("total_posture_controls", 0))}</strong></div>
+          <div>{text("pending")}<strong>{esc(summary.get("validation_required", 0))}</strong></div>
+          <div>{text("target_gaps")}<strong>{totals["targets_with_gaps"]} / {totals["target_count"]}</strong></div></div>
+          <h4 id="coverage-heading">{text("target_checks")}</h4>
+          <div class="assessment-actions" id="coverage-filters" role="group" aria-label="{text('status')}">{filters}</div>
+          <div class="assessment-form" id="coverage-tools">
+            <label>{text("coverage_search")}<input id="coverage-search" type="search" aria-controls="coverage-table"></label>
+            <button type="button" class="toolbar-btn" id="coverage-reset">{text("coverage_reset")}</button>
+            <button type="button" class="toolbar-btn" id="coverage-export">{text("coverage_export")}</button>
+          </div>
+          <div class="assessment-actions">
+            <span id="coverage-count" role="status" aria-live="polite"></span>
+            <button type="button" class="toolbar-btn" id="coverage-previous">{text("previous_page")}</button>
+            <button type="button" class="toolbar-btn" id="coverage-next">{text("next_page")}</button>
+          </div>
+          <div class="table-responsive mb-4"><table id="coverage-table" class="table mb-0" aria-labelledby="coverage-heading">
+            <thead><tr><th>{text("target")}</th><th>{text("control")} / {text("policy")}</th><th>{text("status")}</th>
+            <th>{text("records")}</th><th>{text("latest_time")}</th><th>{text("reason")}</th></tr></thead>
+            <tbody id="coverage-rows"></tbody></table></div>
+          <h4>{text("control_evidence")}</h4>
           <div class="table-responsive"><table class="table"><thead><tr><th>{text("control")}</th><th>{text("status")}</th><th>{text("source")}</th></tr></thead><tbody>{controls}</tbody></table></div>
           <div class="table-responsive"><table class="table"><thead><tr><th>{text("step")}</th><th>{text("status")}</th><th>{text("reason")}</th></tr></thead><tbody>{steps}</tbody></table></div>
         </section>

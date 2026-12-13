@@ -6,11 +6,11 @@ import json
 import logging
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, NamedTuple
 import xml.etree.ElementTree as ET
 
 from core.constants import MITRETechniques, RiskTypes, Severity
-from core.control_evidence import evidence_status, observation_document
+from core.control_evidence import evidence_status, latest_observation, observation_document
 from core.evidence_signing import read_json, unwrap_document
 
 logger = logging.getLogger(__name__)
@@ -27,7 +27,8 @@ def refresh_posture_findings(previous, result):
             continue
         basis = original.get('review_basis') or original
         unresolved = []
-        for row in (basis.get('evidence') or {}).get('posture_values', []):
+        evidence = basis.get('evidence') or {}
+        for row in [*evidence.get('posture_values', []), *evidence.get('unverified_previous_observations', [])]:
             policy = row.get('policy') or PostureEvidenceAnalyzer._normalize_key(row.get('name') or '')
             state = states.get((str(row.get('target') or '').casefold(), policy), 'unknown')
             if state not in ('secure', 'insecure', 'not_applicable'):
@@ -40,8 +41,48 @@ def refresh_posture_findings(previous, result):
         else:
             retained = invalidate_finding_evidence(original, 'unknown')
             retained['evidence']['posture_values'] = unresolved
+            retained['evidence'].pop('unverified_previous_observations', None)
             risks.append(retained)
     return risks
+
+
+class PolicyFinding(NamedTuple):
+    control: str
+    severity: str
+    title: str
+    description: str
+    affected: str
+
+
+# Keep the condition title and affected object stable across snapshot rebuilds.
+POLICY_FINDINGS = {
+    RiskTypes.POSTURE_LDAP_SIGNING_WEAK: PolicyFinding(
+        "ldap_signing", Severity.HIGH, "LDAP signing is not required",
+        "The observed signing policy does not require LDAP signing.", "ldap_signing",
+    ),
+    RiskTypes.POSTURE_CHANNEL_BINDING_WEAK: PolicyFinding(
+        "channel_binding", Severity.HIGH, "LDAP channel binding is not fully enforced",
+        "The observed channel binding policy does not enforce binding for all connections.", "channel_binding",
+    ),
+    RiskTypes.POSTURE_NTLM_RESTRICTION_WEAK: PolicyFinding(
+        "ntlm_restriction", Severity.MEDIUM, "NTLM restrictions are permissive",
+        "At least one domain, incoming or outgoing NTLM policy falls short of its specific restriction requirement.",
+        "ntlm_restriction",
+    ),
+    RiskTypes.POSTURE_SMB_SIGNING_WEAK: PolicyFinding(
+        "smb_signing", Severity.HIGH, "SMB signing is not required",
+        "The observed policy does not require SMB signing.", "smb_signing",
+    ),
+    RiskTypes.POSTURE_KERBEROS_RC4_ALLOWED: PolicyFinding(
+        "kerberos_encryption", Severity.HIGH, "Domain-controller Kerberos policy still permits RC4",
+        "The supplied supported-encryption policy includes RC4 or omits both AES types.", "Kerberos KDC posture",
+    ),
+    RiskTypes.POSTURE_CERTIFICATE_MAPPING_WEAK: PolicyFinding(
+        "certificate_mapping", Severity.HIGH, "Schannel weak certificate mapping methods are enabled",
+        "CertificateMappingMethods enables one or more weak Subject/Issuer, Issuer, or UPN mapping bits.",
+        "Schannel posture",
+    ),
+}
 
 
 class PostureEvidenceAnalyzer:
@@ -108,84 +149,69 @@ class PostureEvidenceAnalyzer:
                 if build is not None:
                     (server2025 if build >= 26100 else older_servers).add(str(record.get('target') or '').casefold())
         for control, aliases in self.CONTROL_ALIASES.items():
-            matches = []
+            grouped = {}
             for key, records in values.items():
-                if any(key.endswith(alias) for alias in aliases):
-                    matches.extend({**record, 'policy': next(alias for alias in aliases if key.endswith(alias))}
-                                   for record in records)
-            if matches:
-                grouped = {}
-                for record in matches:
-                    grouped.setdefault((str(record.get('target') or 'unknown').casefold(), record['policy']), []).append(record)
-                for (target, policy), records in grouped.items():
-                    evaluated = [self._policy_state(policy, record.get('value')) for record in records]
-                    invalid = any(record.get('status') != 'available' for record in records)
-                    conflict = len({self._int(record.get('value')) for record in records}) > 1
-                    state = 'conflicting' if conflict else 'unknown' if invalid or 'unknown' in evaluated else evaluated[0]
-                    if policy == 'ldapserverenforceintegrity':
-                        if target in older_servers and target in server2025:
-                            state = 'conflicting'
-                        elif target in older_servers:
-                            state = 'not_applicable'
-                        elif target not in server2025:
-                            state = 'unknown'
-                    reason = next((record.get('reason') for record in records if record.get('reason')), None)
-                    checks.append({'target': target, 'control': control, 'policy': policy, 'status': state,
-                                   'source_count': len(records), 'reason': reason or ('Conflicting values' if conflict else
-                                   'Invalid or unsupported policy value' if state == 'unknown' else None)})
-                    if state in ('secure', 'insecure'):
-                        resolved.setdefault(control, []).extend({**record, 'policy_status': state} for record in records)
+                policy = next((alias for alias in aliases if key.endswith(alias)), None)
+                if policy is None:
+                    continue
+                for record in records:
+                    target = str(record.get('target') or 'unknown').casefold()
+                    grouped.setdefault((target, policy), []).append({**record, 'policy': policy})
+            for (target, policy), records in grouped.items():
+                state, reason = self._evaluate_records(policy, records, target in older_servers, target in server2025)
+                checks.append({'target': target, 'control': control, 'policy': policy, 'status': state,
+                               'collected_at': latest_observation(records), 'source_count': len(records), 'reason': reason})
+                if state in ('secure', 'insecure'):
+                    resolved.setdefault(control, []).extend({**record, 'policy_status': state} for record in records)
 
-        risks: list[dict[str, Any]] = []
-        risks.extend(self._check_minimum(resolved, "ldap_signing", 2, RiskTypes.POSTURE_LDAP_SIGNING_WEAK,
-                                         "LDAP signing is not required", Severity.HIGH))
-        risks.extend(self._check_minimum(resolved, "channel_binding", 2, RiskTypes.POSTURE_CHANNEL_BINDING_WEAK,
-                                         "LDAP channel binding is not fully enforced", Severity.HIGH))
-        risks.extend(self._check_minimum(resolved, "ntlm_restriction", 2, RiskTypes.POSTURE_NTLM_RESTRICTION_WEAK,
-                                         "NTLM restrictions are permissive", Severity.MEDIUM))
-        risks.extend(self._check_minimum(resolved, "smb_signing", 1, RiskTypes.POSTURE_SMB_SIGNING_WEAK,
-                                         "SMB signing is not required", Severity.HIGH))
-        risks.extend(self._check_kerberos(resolved.get("kerberos_encryption") or []))
-        risks.extend(self._check_certificate_mapping(resolved.get("certificate_mapping") or []))
-        for target in expected_targets or []:
+        # An inapplicable policy cannot stand in for a missing applicable policy.
+        observed = {(row['target'], row['control']) for row in checks if row['status'] != 'not_applicable'}
+        for target in sorted({name.casefold() for name in expected_targets or [] if name}):
             for control in self.CONTROL_ALIASES:
-                if not any(check['target'].casefold() == target.casefold() and check['control'] == control for check in checks):
+                if (target, control) not in observed:
                     checks.append({'target': target, 'control': control, 'status': 'unknown', 'source_count': 0,
                                    'reason': 'No fresh policy evidence for this assessed domain controller'})
         # Server 2025 enforcement takes precedence over the legacy signing setting.
-        enforcing = {row['target'] for row in checks if row.get('policy') == 'ldapserverenforceintegrity' and row['status'] == 'secure'}
-        if enforcing:
-            for risk in list(risks):
-                if risk['type'] == RiskTypes.POSTURE_LDAP_SIGNING_WEAK:
-                    rows = [row for row in risk['evidence']['posture_values'] if str(row.get('target') or '').casefold() not in enforcing]
-                    if not rows:
-                        risks.remove(risk)
-                    else:
-                        risk['evidence']['posture_values'] = rows
-            for check in checks:
-                if check['control'] == 'ldap_signing' and check['target'] in enforcing and check['status'] == 'insecure':
-                    check.update(status='secure', configured_status='insecure', effective_policy='LDAPServerEnforceIntegrity',
-                                 reason='Server signing enforcement policy overrides the legacy setting')
-        if (paths or observations) and len(resolved) < len(self.CONTROL_ALIASES):
-            missing = sorted(set(self.CONTROL_ALIASES) - set(resolved))
+        enforcing = {row['target']: row['collected_at'] for row in checks
+                     if row.get('policy') == 'ldapserverenforceintegrity' and row['status'] == 'secure'}
+        for check in checks:
+            if check['control'] == 'ldap_signing' and check['target'] in enforcing and check['status'] == 'insecure':
+                check.update(status='secure', configured_status='insecure', effective_policy='LDAPServerEnforceIntegrity',
+                             collected_at=enforcing[check['target']],
+                             reason='Server signing enforcement policy overrides the legacy setting')
+
+        for row in resolved.get('ldap_signing', []):
+            if row['target'].casefold() in enforcing and row['policy_status'] == 'insecure':
+                row.update(policy_status='secure', configured_status='insecure', effective_policy='LDAPServerEnforceIntegrity')
+
+        risks = []
+        for risk_type, spec in POLICY_FINDINGS.items():
+            weak = [row for row in resolved.get(spec.control, []) if row['policy_status'] == 'insecure']
+            if weak:
+                risks.append(self._risk(risk_type, spec.severity, spec.title, spec.description, spec.affected, weak))
+        missing = sorted(set(self.CONTROL_ALIASES) - set(resolved))
+        gaps = [row for row in checks if row['status'] in ('unknown', 'conflicting')]
+        incomplete = sorted(set(missing).union(row['control'] for row in gaps))
+        if (paths or observations) and incomplete:
             risks.append({
                 "type": RiskTypes.POSTURE_EVIDENCE_INCOMPLETE,
                 "severity": Severity.LOW,
-                "title": f"Posture evidence does not cover {len(missing)} controls",
-                "description": "The supplied DC/GPO evidence did not contain every supported registry or policy value.",
-                "affected_object": ", ".join(missing),
+                "title": f"Posture evidence is incomplete for {len(incomplete)} controls",
+                "description": "One or more policy checks lack usable evidence or have conflicting observations.",
+                "affected_object": ", ".join(incomplete),
                 "object_type": "configuration",
                 "impact": "Uncollected endpoint controls remain unknown rather than verified secure.",
                 "attack_scenario": "A permissive DC policy remains hidden because the relevant exported setting was absent.",
                 "mitigation": "Export the missing GPO/registry settings from every domain controller and repeat the assessment.",
-                "evidence": {"missing_controls": missing, "source_files": paths, "requires_runtime_validation": True},
+                "evidence": {"missing_controls": missing, "incomplete_controls": incomplete,
+                             "gap_count": len(gaps), "source_files": paths, "requires_runtime_validation": True},
             })
         return {
             "risks": risks,
             "summary": {
                 "input_files": len(paths), "parsed_values": sum(len(items) for items in values.values()),
                 "covered_controls": sorted(resolved),
-                "missing_controls": sorted(set(self.CONTROL_ALIASES) - set(resolved)),
+                "missing_controls": missing, "incomplete_controls": incomplete, "gap_count": len(gaps),
                 "parse_errors": errors, "finding_count": len(risks),
             },
             "evidence": resolved,
@@ -193,6 +219,24 @@ class PostureEvidenceAnalyzer:
                              for name, records in values.items() for row in records],
             "checks": checks,
         }
+
+    @classmethod
+    def _evaluate_records(cls, policy, records, older_server, server2025):
+        if policy == 'ldapserverenforceintegrity':
+            if older_server and server2025:
+                return 'conflicting', 'Conflicting server versions'
+            if older_server:
+                return 'not_applicable', 'Policy does not apply to this server version'
+            if not server2025:
+                return 'unknown', 'Server version not verified'
+        available = [record for record in records if record.get('status') == 'available']
+        if len({cls._int(record.get('value')) for record in available}) > 1:
+            return 'conflicting', 'Conflicting values'
+        if len(available) != len(records):
+            reason = next((row['reason'] for row in records if row.get('reason')), None)
+            return 'unknown', reason or 'Evidence was not successfully collected'
+        state = cls._policy_state(policy, available[0].get('value'))
+        return state, 'Invalid or unsupported policy value' if state == 'unknown' else None
 
     @classmethod
     def _policy_state(cls, policy, raw):
@@ -279,41 +323,6 @@ class PostureEvidenceAnalyzer:
             return int(text, 0)
         except ValueError:
             return None
-
-    def _check_minimum(self, resolved: dict[str, list[dict[str, Any]]], control: str,
-                       minimum: int, risk_type: str, title: str, severity: str) -> list[dict[str, Any]]:
-        weak = [record for record in resolved.get(control, []) if record.get('policy_status') == 'insecure']
-        return [self._risk(
-            risk_type, severity, title,
-            f"One or more supplied posture values for {control} are below the required value {minimum}.",
-            control, weak,
-        )] if weak else []
-
-    def _check_kerberos(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        weak = []
-        for record in records:
-            value = self._int(record["value"])
-            if value is not None and (value & 0x04 or not value & 0x18):
-                weak.append(record)
-        return [self._risk(
-            RiskTypes.POSTURE_KERBEROS_RC4_ALLOWED, Severity.HIGH,
-            "Domain-controller Kerberos policy still permits RC4",
-            "The supplied supported-encryption policy includes RC4 or omits both AES types.",
-            "Kerberos KDC posture", weak,
-        )] if weak else []
-
-    def _check_certificate_mapping(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        weak = []
-        for record in records:
-            value = self._int(record["value"])
-            if value is not None and value & 0x07:
-                weak.append(record)
-        return [self._risk(
-            RiskTypes.POSTURE_CERTIFICATE_MAPPING_WEAK, Severity.HIGH,
-            "Schannel weak certificate mapping methods are enabled",
-            "CertificateMappingMethods enables one or more weak Subject/Issuer, Issuer, or UPN mapping bits.",
-            "Schannel posture", weak,
-        )] if weak else []
 
     @staticmethod
     def _risk(risk_type: str, severity: str, title: str, description: str,

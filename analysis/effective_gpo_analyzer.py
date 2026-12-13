@@ -14,6 +14,7 @@ from ldap3.utils.dn import parse_dn
 from core.assessment_scope import under_dn
 from core.ad_security import as_int, as_list, as_text, security_descriptor_bytes, sid_text
 from core.exceptions import ValidationError
+from core.control_evidence import evidence_time
 
 LINK = re.compile(r'\[LDAP://([^;\]]+);([0-3])\]', re.I)
 GUID = re.compile(r'\{?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}?', re.I)
@@ -204,7 +205,7 @@ def analyze_effective_gpo(document, rsop=None, *, now=None):
                                        'container': container.get('dn') or container.get('distinguishedName')})
         # Enforced parent links apply after child links and override conflicting settings.
         candidates.sort(key=lambda row: (row['enforced'], -row['level'] if row['enforced'] else row['level'], -row['order']))
-        settings, evaluated = {}, []
+        settings, evaluated, overlaps = {}, [], []
         tokens = set(target.get('security_groups') or [])
         for candidate in candidates:
             policy = policies.get(candidate['gpo_id'])
@@ -260,30 +261,39 @@ def analyze_effective_gpo(document, rsop=None, *, now=None):
             evaluated.append({**candidate, 'status': status, 'prerequisites': missing})
             if status != 'excluded':
                 for key, value in (policy.get('settings') or {}).items():
+                    prior = settings.get(key)
+                    if prior and prior['gpo_id'] != candidate['gpo_id']:
+                        overlaps.append({'field': key, 'previous': prior['gpo_id'], 'gpo': candidate['gpo_id'],
+                                         'issue': 'redundant' if prior['value'] == value else 'conflict',
+                                         'status': 'predicted' if prior['status'] == status == 'predicted' else 'conditional'})
                     settings[key] = {'value': value, 'gpo_id': candidate['gpo_id'], 'status': status}
         observation = target.get('rsop')
         if observation is None and rsop:
             # XML observations need an explicit target binding in the input document.
             if target.get('rsop_source') == rsop.get('source'):
-                observation = {'applied_gpos': rsop.get('sections', {}).get(kind, []), 'collected_at': target.get('rsop_collected_at')}
+                observation = {'collected_at': target.get('rsop_collected_at')}
+                if kind in rsop.get('sections', {}):
+                    observation['applied_gpos'] = rsop['sections'][kind]
         observed, differences = [], {}
         if observation:
-            try:
-                stamp = datetime.fromisoformat(str(observation.get('collected_at')).replace('Z', '+00:00'))
-                fresh = stamp.tzinfo is not None and now - timedelta(days=30) <= stamp <= now + timedelta(minutes=5)
-            except ValueError:
-                fresh = False
+            if (not isinstance(observation, dict) or not isinstance(observation.get('settings', {}), dict)
+                    or not isinstance(observation.get('applied_gpos', []), list)
+                    or any(not isinstance(item, str) or not item.strip() for item in observation.get('applied_gpos', []))):
+                raise ValidationError('RSoP requires a list of policy IDs and a settings object')
+            stamp = evidence_time(observation.get('collected_at'))
+            fresh = stamp is not None and now - timedelta(days=30) <= stamp <= now + timedelta(minutes=5)
             observed = [gpo_id(value) for value in observation.get('applied_gpos', [])]
             predicted = {row['gpo_id'] for row in evaluated if row['status'] != 'excluded'}
-            differences = {'status': 'observed' if fresh else 'stale', 'only_observed': sorted(set(observed) - predicted),
-                           'only_predicted': sorted(predicted - set(observed))}
+            differences = {'collected_at': observation.get('collected_at'), 'inventory_observed': 'applied_gpos' in observation,
+                           'status': 'observed' if fresh else 'stale', 'only_observed': sorted(set(observed) - predicted),
+                           'only_predicted': sorted(predicted - set(observed)) if 'applied_gpos' in observation else []}
         observed_settings = observation.get('settings', {}) if observation else {}
         setting_comparison = {key: {'predicted': setting['value'], 'observed': observed_settings[key],
                                     'matches': setting['value'] == observed_settings[key],
                                     'status': differences.get('status', 'unknown')}
                               for key, setting in settings.items() if key in observed_settings}
         results.append({'target': dn, 'kind': kind, 'policies': evaluated, 'settings': settings,
-                        'setting_comparison': setting_comparison,
+                        'setting_comparison': setting_comparison, 'overlaps': overlaps,
                         'metadata_complete': metadata_complete, 'observed_applied_gpos': observed, 'comparison': differences})
     return {'schema_version': 1, 'targets': results, 'errors': document.get('errors', []),
             'limitation': 'Predictions require complete container metadata, Read/Apply permissions and WMI outcomes. Local/site policy and loopback require RSoP confirmation.'}

@@ -42,6 +42,7 @@ LABELS = {
         "finding_count": "Findings",
         "cause": "Cause",
         "target": "Target",
+        "reason": "Reason",
         "verification": "Remediation verification",
         "verification_note": "LDAP-backed closure requires fresh full collection and complete analysis. Runtime and ownership conditions need independent retesting; offline rebuilds and missing checks cannot close findings.",
         "history": "Scan history",
@@ -116,7 +117,19 @@ LABELS = {
         "finding_count": "Bulgular",
         "cause": "Neden",
         "target": "Hedef",
+        "reason": "Gerekçe",
         "verification": "Düzeltme doğrulaması",
+        "Fresh full collection and analysis are required": "Güncel ve tam veri toplama ile tüm analizler gerekli.",
+        "Rule version changed; an absence cannot prove remediation": "Kural sürümü değiştiği için düzeltme doğrulanamadı.",
+        "A disproved finding is not a remediation baseline": "Çürütülmüş bir bulgu düzeltme için referans alınamaz.",
+        "The current assessment contains this finding": "Güncel değerlendirmede bu bulgu hâlâ mevcut.",
+        "This condition needs independent validation; LDAP absence cannot prove remediation": "Bu koşul LDAP taramasından bağımsız olarak doğrulanmalı.",
+        "Newer evidence confirms every affected control is secure": "Daha yeni kanıtlar etkilenen her kontrolün güvenli olduğunu doğruluyor.",
+        "Newer secure evidence is required for every affected target and policy": "Etkilenen her hedef ve politika için güvenli durumu gösteren daha yeni kanıt gerekli.",
+        "Security descriptor visibility is incomplete; absence cannot prove remediation": "Güvenlik tanımlayıcıları eksik olduğu için düzeltme doğrulanamadı.",
+        "Password policy visibility is incomplete; absence cannot prove remediation": "Parola politikası verileri eksik olduğu için düzeltme doğrulanamadı.",
+        "The finding is absent after fresh collection and full analysis": "Güncel verilerle tamamlanan tüm analizlerde bulguya rastlanmadı.",
+        "Current finding requires validation or has a review decision": "Güncel bulgu doğrulama bekliyor veya hakkında inceleme kararı var.",
         "verification_note": "LDAP bulgularını kapatmak için güncel ve tam veri ile tüm analizler gerekir. Çalışma zamanı ve sahiplik koşulları bağımsız doğrulama gerektirir; çevrimdışı raporlar ve eksik kontroller bulguyu kapatamaz.",
         "history": "Tarama geçmişi",
         "history_note": "Yerel geçmiş için --history-db PATH kullanın. Grafikte yalnızca yeni taramalar gösterilir.",
@@ -263,10 +276,11 @@ class ProductSectionsMixin:
         ]
         operations = card("roots", table(["cause", "finding_count", "target"], root_rows), "roots_note")
         verification_rows = [
-            [finding_names.get(row["finding_id"], row.get("title")), row["affected_object"], status(row["status"])]
+            [finding_names.get(row["finding_id"], row.get("title")), row["affected_object"], status(row["status"]),
+             status(row.get("reason"))]
             for row in workspace["verification"]["findings"][:500]
         ]
-        operations += card("verification", table(["cause", "target", "status"], verification_rows), "verification_note")
+        operations += card("verification", table(["cause", "target", "status", "reason"], verification_rows), "verification_note")
         history_rows = [
             [row["created_at"], f"{row['score']:.1f}", status("fresh" if row["fresh"] else "rebuilt"), row["coverage"]]
             for row in workspace["history"]["runs"]

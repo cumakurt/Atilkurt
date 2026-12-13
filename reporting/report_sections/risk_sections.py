@@ -73,6 +73,12 @@ class RiskSectionsMixin:
         level = self._html_escape(
             confidence.get("level_label") or str(confidence.get("level") or "unknown").upper()
         )
+        link = ""
+        if risk.get("finding_id"):
+            key = "type" if risk.get("_group_count", 1) > 1 else "finding_id"
+            text = "Doğrulama kartlarını aç" if self.language == "tr" else "Open verification cards"
+            link = (f'<button type="button" class="toolbar-btn" data-governance-{key}="'
+                    f'{html_stdlib.escape(str(risk.get(key)), quote=True)}">{text}</button>')
         items = []
         for step in chain:
             if not isinstance(step, dict):
@@ -95,7 +101,7 @@ class RiskSectionsMixin:
                 <div class="accordion-body matrix-theme">
                     <p><strong>Confidence Score:</strong> {score:.1f}/100 ({level})</p>
                     <p><strong>Basis:</strong> {basis}</p>
-                    <ol>{''.join(items)}</ol>
+                    <ol>{''.join(items)}</ol>{link}
                 </div>
             </div>
         </div>

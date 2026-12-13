@@ -276,6 +276,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--signing-key', help='Private key used to sign JSON workflow exports')
     from core.engagement_cli import add_engagement_arguments
     add_engagement_arguments(parser)
+    from core.governance_workflow import add_arguments
+    add_arguments(parser)
 
     # Logging
     parser.add_argument('--verbose', '-v', action='store_true',
@@ -381,7 +383,7 @@ def validate_output_paths(args: argparse.Namespace) -> None:
             args.attack_graph_export = validate_output_file(args.attack_graph_export)
         for option in ('validation_script', 'review_export', 'quality_export', 'retest_export',
                        'notifications_export', 'tickets_export', 'audit_export', 'csv_export', 'siem_export', 'cef_export',
-                       'engagement_export', 'docx_export', 'pdf_export'):
+                       'engagement_export', 'docx_export', 'pdf_export', 'evidence_pack', 'anonymous_report'):
             if getattr(args, option, None):
                 setattr(args, option, validate_output_file(getattr(args, option)))
         from core.validators import validate_distinct_paths
@@ -389,16 +391,16 @@ def validate_output_paths(args: argparse.Namespace) -> None:
             'output', 'json_export', 'kerberoasting_export', 'attack_graph_export', 'validation_script',
             'review_export', 'quality_export', 'retest_export', 'notifications_export', 'tickets_export',
             'audit_export', 'csv_export', 'siem_export', 'cef_export', 'history_db', 'log_file',
-            'engagement_export', 'docx_export', 'pdf_export',
+            'engagement_export', 'docx_export', 'pdf_export', 'evidence_pack', 'anonymous_report',
         )}
         args._report_output_path = _report_output_path(args)
         outputs['output'] = args._report_output_path
         inputs = {name: getattr(args, name, None) for name in (
             'baseline', 'review_file', 'remediation_scenario', 'offline_snapshot', 'quality_dataset',
             'retest', 'ticket_file', 'signing_key', 'scope_file', 'protocol_evidence', 'gpo_context', 'rsop_file',
-            'ca_certs_file',
+            'ca_certs_file', 'hr_file', 'rule_file',
         )}
-        for name in ('event_log', 'posture_file', 'validation_evidence', 'trusted_key', 'bloodhound_import', 'federation_snapshot', 'security_evidence'):
+        for name in ('event_log', 'posture_file', 'validation_evidence', 'trusted_key', 'bloodhound_import', 'federation_snapshot', 'security_evidence', 'compare_domain'):
             inputs.update({f'{name}[{index}]': path for index, path in enumerate(getattr(args, name, []))})
         inputs.update({f'gpo_policy_file[{index}]': specification.partition('=')[2]
                        for index, specification in enumerate(args.gpo_policy_file)})
@@ -827,6 +829,8 @@ def apply_package_c_evidence(
         }
         print(f"[+] Posture evidence: {len(result['risks'])} findings")
 
+    from core.governance_workflow import apply_governance
+    apply_governance(args, data, analysis)
     if args.baseline:
         print("[*] Building security snapshot delta...")
         current = deduplicate_risks(list(itertools.chain(*get_consolidated_risk_lists(analysis))))
@@ -1213,6 +1217,8 @@ def _write_reports(args, data, analysis, scoring, compliance, product_workspace)
         from core.evidence_signing import write_document
         write_document(args.review_export, scoring['review_center']['document'], getattr(args, 'signing_key', None))
         print(f'[+] Review document saved: {args.review_export}')
+    from reporting.governance_exports import export_governance
+    export_governance(args, product_workspace, scoring)
     export_product_workspace(args, product_workspace, scoring['scored_risks'])
     from core.engagement_workflow import export_engagement
     export_engagement(args, product_workspace, data, scoring['scored_risks'])
@@ -1416,6 +1422,8 @@ def load_workflow_inputs(args: argparse.Namespace) -> tuple[dict[str, Any], list
         removed = scenario.get('removed_edge_ids')
         if not isinstance(removed, list) or len(removed) > 100000 or any(not isinstance(item, str) for item in removed):
             raise ValidationError('Remediation scenario requires a list of removed_edge_ids')
+    from core.governance_workflow import prepare_inputs
+    prepare_inputs(args)
     args._workflow_review_document = document
     return document, removed
 
@@ -1483,6 +1491,8 @@ def generate_offline_report(args: argparse.Namespace, document: dict[str, Any], 
     analysis['acl_security_results'] = analysis.get('acl_security_results') or {}
     apply_package_c_evidence(args, data, analysis)
     replacements = []
+    if getattr(args, 'rule_file', None) or getattr(args, 'audit_plugin', []):
+        replacements.append(('org_rule_', 'organization_risks'))
     if args.event_log:
         replacements.append(('event_', 'event_correlation_risks'))
     if args.posture_file or args.validation_evidence or analysis.get('posture_evidence'):

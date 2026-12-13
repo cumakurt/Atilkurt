@@ -315,6 +315,7 @@ class AssessmentHistory:
                     "changed_findings": changed,
                     "review_digest": context.get("review_digest"),
                     "review_decisions": context.get("review_decisions", []),
+                    "validated_reviews": context.get("validated_reviews", []),
                     "risk_exceptions": context.get("risk_exceptions", []),
                 },
             )

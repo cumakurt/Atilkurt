@@ -8,6 +8,7 @@ from functools import lru_cache
 import hashlib
 from typing import Any
 
+from analysis.finding_assurance import build_governance, valid_decisions
 from analysis.remediation_verifier import verify_remediation
 from analysis.root_cause_analyzer import group_root_causes
 from analysis.rule_quality import evaluate_quality
@@ -71,6 +72,7 @@ def prepare_product_workspace(
         "signatures": getattr(args, "_signature_verifications", []),
         "engagement": {"scope": data.get('engagement_scope') or {}, **(analysis.get('engagement') or {})},
     }
+    audit = {"entries": []}
     database = getattr(args, "history_db", None)
     if database:
         with ExitStack() as stack:
@@ -80,6 +82,7 @@ def prepare_product_workspace(
             history.audit_document()
             context = dict(data.get("scan_context") or {})
             review_document = scoring["review_center"]["document"]
+            context["validated_reviews"] = valid_decisions(risks)
             context["review_digest"] = hashlib.sha256(canonical_json(review_document)).hexdigest()
             for field, destination, actor in (
                 ("reviews", "review_decisions", "reviewer"),
@@ -105,6 +108,7 @@ def prepare_product_workspace(
             }
             if getattr(args, "audit_export", None):
                 write_document(args.audit_export, audit, getattr(args, "signing_key", None))
+    workspace["governance"] = build_governance(args.domain, data, analysis, scoring, audit["entries"])
     return workspace
 
 

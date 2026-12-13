@@ -368,6 +368,10 @@ def _affected_label(finding: dict[str, Any]) -> str:
 def _localize_finding(finding: dict[str, Any], finding_kind: str = "risk") -> dict[str, Any]:
     localized = deepcopy(finding)
     risk_type = str(localized.get("type") or localized.get("risk_type") or finding_kind)
+    if risk_type.startswith("org_rule_"):
+        localized["description"] = "Dizin kaydı kurum kuralıyla eşleşti. Puanlama öncesinde kaynağı doğrulayın."
+        localized["mitigation"] = "Eşleşen kaydı dizin sorumlusuyla inceleyin."
+        return localized
     title = risk_type_label(risk_type, "tr")
     if finding_kind == "misconfiguration" and risk_type in {"misconfiguration", "unknown"}:
         title = "Güvenlik Yapılandırması Bulgusu"
@@ -459,6 +463,7 @@ TEXT_TRANSLATIONS_TR = {
     "Runtime coverage gap": "Çalışma zamanı kapsam boşluğu",
     'Finding Validation': 'Bulgu Doğrulama',
     'Scan Coverage': 'Tarama Kapsamı',
+    'Directory governance': 'Dizin denetimi',
     'Risk Exceptions': 'Risk İstisnaları',
     'Remediation Simulation': 'Düzeltme Simülasyonu',
     'False positive': 'Yanlış pozitif',
@@ -732,7 +737,7 @@ TEXT_TRANSLATIONS_TR = {
     "Search targets by account, SPN, or description...": "Hedefleri hesap, SPN veya açıklamaya göre ara...",
     "Search users, groups, or computers...": "Kullanıcı, grup veya bilgisayarlarda ara...",
     "Copy section to clipboard": "Bölümü panoya kopyala", "Export this risk": "Bu riski dışa aktar",
-    "Print report": "Raporu yazdır",
+    "Print report": "Raporu yazdır", "Print": "Yazdır", "Copy": "Kopyala",
     "Previous": "Önceki", "Next": "Sonraki", "Page 1": "Sayfa 1",
     "Score (High to Low)": "Puan (Yüksekten Düşüğe)", "Score (Low to High)": "Puan (Düşükten Yükseğe)",
     "Title (A-Z)": "Başlık (A-Z)", "Title (Z-A)": "Başlık (Z-A)",
@@ -1085,7 +1090,7 @@ def localize_export_payload(payload: dict[str, Any], language: str = "en") -> di
         )
     # Analyzer slices contain lists of risk-shaped dictionaries.
     for key, value in list(localized.items()):
-        if key in {"users", "computers", "groups", "gpos", "risks"}:
+        if key in {"users", "computers", "groups", "gpos", "risks", "governance", "product_workspace"}:
             continue
         localized[key] = _localize_structure(value, key)
     return localized
@@ -1144,7 +1149,7 @@ _SCRIPT_REPLACEMENTS_TR = {
 
 def _localize_script(match: re.Match[str]) -> str:
     value = match.group(0)
-    if any(marker in value for marker in ('assessment-workspace-data', 'Offline drafts and bounded what-if analysis',
+    if any(marker in value for marker in ('governance-data', 'assessment-workspace-data', 'Offline drafts and bounded what-if analysis',
                                           'product-workspace-data', 'Offline work-item drafts')):
         return value
     if any(marker in value for marker in (
