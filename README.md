@@ -21,6 +21,7 @@ AtilKurt is a read-only Active Directory security assessment tool. It collects d
 - [Compliance Coverage](#compliance-coverage)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Portable AppImage](#portable-appimage)
 - [Configuration](#configuration)
 - [Usage](#usage)
 - [Domain Admin Takeover Map](#domain-admin-takeover-map)
@@ -29,7 +30,6 @@ AtilKurt is a read-only Active Directory security assessment tool. It collects d
 - [Checkpoints, Incremental State, and Caching](#checkpoints-incremental-state-and-caching)
 - [Performance and Scalability](#performance-and-scalability)
 - [Docker Usage](#docker-usage)
-- [Portable AppImage](#portable-appimage)
 - [Make Targets](#make-targets)
 - [Security Notes](#security-notes)
 - [Scope and Limitations](#scope-and-limitations)
@@ -578,6 +578,33 @@ For development, install the test and lint tools as well:
 ```bash
 .venv/bin/python -m pip install --editable ".[dev]"
 ```
+
+### Portable AppImage
+
+Build one executable file that contains AtilKurt, its Python dependencies, and a private CPython runtime:
+
+```bash
+./build-appimage.sh
+```
+
+`make appimage` runs the same script. It downloads CPython and `appimagetool`, installs this tree into an AppDir, and prints the path of `dist/AtilKurt-<version>-<arch>.AppImage`. Copy that single file to another Linux machine with the same CPU architecture. The target does not need Python, pip, or this source tree. The script prints the minimum glibc version required by the bundled interpreter and native wheels. The image built from the current dependency set needs glibc 2.34 or newer, as on Ubuntu 22.04, Debian 12, RHEL 9, and later. Those systems already provide zlib, libxcrypt, and libgcc.
+
+```bash
+chmod +x AtilKurt-1.0-x86_64.AppImage
+./AtilKurt-1.0-x86_64.AppImage --help
+ATILKURT_PASS='your-password' \
+  ./AtilKurt-1.0-x86_64.AppImage --domain example.com --username auditor
+```
+
+Reports, JSON exports, and checkpoints are written to the current directory on the host. Add `--dc-ip 192.168.1.10` when the domain name does not resolve to a domain controller, and `--lan tr` for a Turkish report.
+
+If the kernel cannot mount the image because FUSE is unavailable, start it by extracting instead:
+
+```bash
+./AtilKurt-1.0-x86_64.AppImage --appimage-extract-and-run --help
+```
+
+Password and NTLM authentication use libraries packed inside the file. Certificate-verified TLS uses the target machine's CA bundle when one of the usual system bundles is present, and otherwise uses the CA bundle shipped in the image. The optional Kerberos extra is not included. `ATILKURT_APPIMAGE_PYTHON` selects the bundled CPython series (`3.12` or `3.12.8`); `ATILKURT_APPIMAGE_OUTPUT` sets the output path.
 
 ## Configuration
 
@@ -1224,33 +1251,6 @@ docker compose run --rm atilkurt --ssl
 ```
 
 Container networking must be able to reach the domain controller on port 389 or 636. The bind-mounted output directory remains the operator's responsibility; review its host-side ownership and permissions after the run.
-
-## Portable AppImage
-
-Build one executable file that contains AtilKurt, its Python dependencies, and a private CPython runtime:
-
-```bash
-./build-appimage.sh
-```
-
-The script downloads CPython and `appimagetool`, installs this tree into an AppDir, and prints the path of `dist/AtilKurt-<version>-<arch>.AppImage`. Copy that single file to another Linux machine with the same CPU architecture. The target does not need Python, pip, or this source tree. The script prints the minimum glibc version required by the bundled interpreter and native wheels. The image built from the current dependency set needs glibc 2.34 or newer, as on Ubuntu 22.04, Debian 12, RHEL 9, and later. Those systems already provide zlib, libxcrypt, and libgcc.
-
-```bash
-chmod +x AtilKurt-1.0-x86_64.AppImage
-./AtilKurt-1.0-x86_64.AppImage --help
-ATILKURT_PASS='your-password' \
-  ./AtilKurt-1.0-x86_64.AppImage --domain example.com --username auditor
-```
-
-Reports, JSON exports, and checkpoints are written to the current directory on the host. Add `--dc-ip 192.168.1.10` when the domain name does not resolve to a domain controller, and `--lan tr` for a Turkish report.
-
-If the kernel cannot mount the image because FUSE is unavailable, start it by extracting instead:
-
-```bash
-./AtilKurt-1.0-x86_64.AppImage --appimage-extract-and-run --help
-```
-
-Password and NTLM authentication use libraries packed inside the file. Certificate-verified TLS uses the target machine's CA bundle when one of the usual system bundles is present, and otherwise uses the CA bundle shipped in the image. The optional Kerberos extra is not included. `make appimage` runs the same script. `ATILKURT_APPIMAGE_PYTHON` selects the bundled CPython series (`3.12` or `3.12.8`); `ATILKURT_APPIMAGE_OUTPUT` sets the output path.
 
 ## Make Targets
 
