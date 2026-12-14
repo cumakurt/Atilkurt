@@ -105,3 +105,18 @@ def test_docker_entrypoint_uses_domain_as_default_server(tmp_path):
         "/output/report.html",
         "--ssl",
     ]
+
+
+def test_appimage_build_script_has_valid_bash_syntax():
+    script = PROJECT_ROOT / "build-appimage.sh"
+    result = subprocess.run(
+        ["bash", "-n", str(script)],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert script.stat().st_mode & 0o111

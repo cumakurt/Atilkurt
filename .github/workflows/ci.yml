@@ -36,8 +36,9 @@ jobs:
         run: |
           bash -n install.sh
           bash -n run.sh
+          bash -n build-appimage.sh
           sh -n docker-entrypoint.sh
-          shellcheck install.sh run.sh docker-entrypoint.sh
+          shellcheck install.sh run.sh docker-entrypoint.sh build-appimage.sh
 
       - name: Run tests
         run: python -m pytest -q --tb=short

@@ -19,7 +19,7 @@ DC_ARG = $(if $(strip $(DC_IP)),--dc-ip "$(DC_IP)")
 DOCKER_IMAGE ?= atilkurt:latest
 DOCKER_OUTPUT_DIR ?= ./output
 
-.PHONY: help venv install install-dev test lint clean run docker-build docker-run docker-shell docker-run-interactive
+.PHONY: help venv install install-dev test lint clean run docker-build docker-run docker-shell docker-run-interactive appimage
 
 help:
 	@echo "AtilKurt - Active Directory Security Health Check"
@@ -37,6 +37,9 @@ help:
 	@echo "  make docker-build   Build Docker image"
 	@echo "  make docker-run     Run inside container (report written to ./output)"
 	@echo "  make docker-shell   Open shell in container"
+	@echo ""
+	@echo "Portable Linux file:"
+	@echo "  make appimage    Build dist/AtilKurt-<version>-<arch>.AppImage"
 	@echo ""
 	@echo "Quality:"
 	@echo "  make test        Run unit tests"
@@ -111,3 +114,6 @@ docker-run-interactive:
 
 docker-shell:
 	docker run -it --rm --entrypoint /bin/sh $(DOCKER_IMAGE)
+
+appimage:
+	./build-appimage.sh
