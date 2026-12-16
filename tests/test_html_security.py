@@ -1,8 +1,11 @@
 """Security regression tests for attacker-controlled report values."""
 
+import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
+from pathlib import Path
 
 from reporting.html_report import HTMLReportGenerator
 from reporting.html_safety import json_for_html_script
@@ -22,6 +25,34 @@ class TestHTMLReportSecurity(unittest.TestCase):
         self.assertNotIn("&", serialized)
         self.assertIn("\\u003c/script\\u003e", serialized)
         self.assertIn("\\u0026", serialized)
+
+    def test_directory_json_omits_binary_ldap_values(self):
+        """Binary attributes must not break the report or expose raw data."""
+        attribute = "msDS-AllowedToActOnBehalfOfOtherIdentity"
+        binary = b"\x00\xffbinary-marker</script>"
+        created = datetime(2025, 1, 2, tzinfo=timezone.utc)
+        computer = {
+            "name": "HOST01",
+            attribute: binary,
+            "nested": [{"values": [bytearray(binary), memoryview(binary), "text"]}],
+            "whenCreated": created,
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "report.html"
+            HTMLReportGenerator().generate(
+                users=[], computers=[computer], groups=[], gpos=[], risks=[],
+                misconfig_findings=[], domain_score=0, output_file=str(output),
+            )
+            report = output.read_text(encoding="utf-8")
+
+        computers, _ = json.JSONDecoder().raw_decode(report.split("allComputers: ", 1)[1])
+        omitted = "[BINARY EVIDENCE OMITTED]"
+        self.assertEqual(computers[0][attribute], omitted)
+        self.assertEqual(computers[0]["nested"][0]["values"], [omitted, omitted, "text"])
+        self.assertEqual(computers[0]["whenCreated"], created.isoformat())
+        self.assertNotIn("binary-marker", report)
+        self.assertIs(computer[attribute], binary)
 
     def test_generated_report_escapes_ldap_controlled_values(self):
         """Malicious directory attributes remain inert in the complete report."""

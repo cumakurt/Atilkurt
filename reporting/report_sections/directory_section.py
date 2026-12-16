@@ -20,21 +20,12 @@ class DirectorySectionMixin:
         """Generate directory objects section with search and detail views."""
 
         def json_serializer(obj):
-            """Custom JSON serializer for datetime objects."""
+            """Format timestamps and omit binary LDAP data from embedded JSON."""
             if isinstance(obj, datetime):
                 return obj.isoformat()
+            if isinstance(obj, (bytes, bytearray, memoryview)):
+                return '[BINARY EVIDENCE OMITTED]'
             raise TypeError(f"Type {type(obj)} not serializable")
-
-        def clean_for_json(data):
-            """Clean data for JSON serialization."""
-            if isinstance(data, dict):
-                return {k: clean_for_json(v) for k, v in data.items()}
-            elif isinstance(data, list):
-                return [clean_for_json(item) for item in data]
-            elif isinstance(data, datetime):
-                return data.isoformat()
-            else:
-                return data
 
         risks_by_object = defaultdict(list)
         for risk in risks:
@@ -394,10 +385,10 @@ class DirectorySectionMixin:
             users: {json_for_html_script(users_data, default=json_serializer)},
             groups: {json_for_html_script(groups_data, default=json_serializer)},
             computers: {json_for_html_script(computers_data, default=json_serializer)},
-            allUsers: {json_for_html_script(clean_for_json(users), default=json_serializer)},
-            allGroups: {json_for_html_script(clean_for_json(groups), default=json_serializer)},
-            allComputers: {json_for_html_script(clean_for_json(computers), default=json_serializer)},
-            allRisks: {json_for_html_script(clean_for_json(risks), default=json_serializer)}
+            allUsers: {json_for_html_script(users, default=json_serializer)},
+            allGroups: {json_for_html_script(groups, default=json_serializer)},
+            allComputers: {json_for_html_script(computers, default=json_serializer)},
+            allRisks: {json_for_html_script(risks, default=json_serializer)}
         }};
 
         function changeDirectoryTablePage(tableType, delta) {{
